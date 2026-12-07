@@ -15,9 +15,12 @@
 │   ├── src/api/              统一请求封装
 │   └── vite.config.ts        dev server 配置（open: false）
 ├── backend/                  FastAPI（Python） 后端
-│   ├── app/routers/resource.py  通用查询/导出/登记/动作接口
-│   ├── app/services/<key>.py    每个模块独立领域逻辑
-│   ├── app/services/base.py     共享服务骨架
+│   ├── app/routers/resource.py    通用查询/导出/登记/动作接口
+│   ├── app/routers/correction.py  年度总结更正手续接口
+│   ├── app/services/<key>.py      每个模块独立领域逻辑
+│   ├── app/services/summary_correction.py  更正台账（发布版本/签领/撤回回执）
+│   ├── app/services/base.py       共享服务骨架
+│   ├── tests/                     更正手续领域与接口测试
 │   └── app/store.py          内存数据仓库与示例数据
 ├── .gitignore
 └── docker-compose.yml
@@ -69,9 +72,51 @@ npm run dev
 | 风险评估 | `risk_assessment` | 评估报告 | 评估对象、评估病种、风险因素 |
 | 年度总结 | `annual_summary` | 总结报告 | 总结年份、免疫密度、疫情次数 |
 
+## 年度总结更正手续
+
+年度总结发布后如需更正，走独立的「年度总结更正」台账（运行期模块 `summary_correction`，
+不在 18 个预置业务模块和运营概览内），维护三类互相引用的凭据：
+
+- 发布版本 `published_versions`：同一「总结年份 + 接收单位」最多一份 `current` 现行版本；
+- 签领回执 `signoff_receipts`：接收方签领凭据，撤回后原编号仍可查阅，但失效、不能再当现行凭据；
+- 撤回签领回执 `withdrawal_receipts`：编制人发起更正时签发，接收员凭原签领凭据办完
+  追回（`retrieved`）或更正归档（`correction_filed`）后，编制人才能发布更正版，接收方再签领新版。
+
+关键规则：
+
+- 撤回只作用于指定年度、指定接收单位的那一份发布版本；其他年度的归档仍可读取。
+- 撤回与晚到的旧签领回包交错时，所有写操作在单个 `BEGIN IMMEDIATE` 事务内裁决，
+  晚到旧签领登记为 `stale_late` 留痕失效，同一家单位不会同时有两份现行版本/两份有效签领。
+- 信息报送里指向已撤回/已替代版本的旧办理入口会被收回（动作接口回 `ok=false` 并给出办理指引），
+  普通报送事项不受影响。
+
+接口前缀 `/api/summary-correction`：
+
+| 方法 | 路径 | 用途 |
+| --- | --- | --- |
+| GET | `/overview` | 三类凭据台账总览 |
+| GET | `/archive` | 归档核对，标注每份材料能否作为现行版本 |
+| POST | `/withdrawals` | 编制人撤回指定年度+接收单位版本，签发撤回签领回执 |
+| POST | `/signoffs` | 接收方签领；指定已撤回版本号即登记晚到失效签领 |
+| POST | `/signoffs/settle-late` | 撤回前点击、应答迟到的在途签领导达后定性 |
+| POST | `/withdrawals/resolve` | 接收员凭原签领凭据办追回 / 更正归档 |
+| POST | `/corrected-versions` | 撤回办结后发布更正版 |
+| POST | `/lookup` | 凭原签领号/撤回号查关联接收事项、撤回回执与现行去向 |
+
+前端在侧边栏「年度总结更正」页面（路由 `/summary-correction`）办理上述全流程。
+
+## 测试
+
+```bash
+cd backend
+WORKBENCH_DB=/tmp/workbench_test.sqlite3 .venv/bin/python -m unittest discover -s tests
+```
+
 ## 约定
 
 - 全部模块共享`frontend/src/views/WorkbenchView.vue|tsx`和一套资源路由。
 - 各模块的校验和状态流转位于对应的服务文件中。
 - 列表接口统一返回 `{ items, total, page, size }`，动作接口统一返回 `{ ok, message }`。
-- 状态流转只允许在 `app/services` 里改，路由层不做业务判断。
+- 状态流转只允许在 `app/services` 里改，路由层不做业务判断；更正台账的业务异常
+  `CorrectionError` 在路由层统一转成 `ok=false` 回执，不抛 500。
+- 写操作都经过 `store.edit` 的单事务，跨模块交错时由数据库事务顺序裁决状态。

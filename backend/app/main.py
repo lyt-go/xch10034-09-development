@@ -5,14 +5,25 @@
 """
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
 from app.routers import ROUTERS
+from app.services.summary_correction import correction_service
 from app.store import store
 
-app = FastAPI(title="重大动物疫病防控系统", version="1.0.0")
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    # 年度总结更正台账首次启动时幂等播种，之后沿用数据库里的状态。
+    correction_service.bootstrap()
+    yield
+
+
+app = FastAPI(title="重大动物疫病防控系统", version="1.0.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,

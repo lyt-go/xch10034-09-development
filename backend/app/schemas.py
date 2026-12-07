@@ -29,3 +29,40 @@ class EntryPayload(BaseModel):
 class ActionPayload(BaseModel):
     action: str
     remark: str | None = None
+
+
+class WithdrawalPayload(BaseModel):
+    year: str
+    receiver_code: str
+    reason: str | None = None
+    operator: str | None = None
+
+
+class SignoffPayload(BaseModel):
+    year: str
+    receiver_code: str
+    version_no: str | None = None
+    credential_no: str | None = None
+
+
+class LateSignoffPayload(BaseModel):
+    signoff_no: str
+
+
+class ResolveWithdrawalPayload(BaseModel):
+    withdrawal_no: str
+    resolution: str
+    evidence_signoff: str | None = None
+    operator: str | None = None
+
+
+class CorrectedVersionPayload(BaseModel):
+    year: str
+    receiver_code: str
+    summary_ref: str
+    reporting_ref: str | None = None
+    changes: str | None = None
+
+
+class LookupPayload(BaseModel):
+    receipt_no: str

@@ -10,6 +10,10 @@ import sqlite3
 from app.seed import SEED_ROWS
 
 
+# 运行期才创建的台账模块，不属于 18 个预置业务模块，不参与运营概览/跨模块链路。
+RUNTIME_MODULES = {"summary_correction"}
+
+
 class Store:
     def __init__(self):
         self.path = Path(os.environ.get("WORKBENCH_DB", "runtime/workbench.sqlite3"))
@@ -32,6 +36,7 @@ class Store:
 
     @contextmanager
     def edit(self, module):
+        # 更正台账等运行期模块首次写入时还没有对应行，先补一行再走统一事务。
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             records = self.read(db, module)
@@ -39,11 +44,23 @@ class Store:
             try:
                 yield
                 db.execute(
-                    "UPDATE modules SET records=? WHERE name=?",
-                    (json.dumps(records, ensure_ascii=False), module),
+                    "INSERT INTO modules(name, records) VALUES(?, ?) "
+                    "ON CONFLICT(name) DO UPDATE SET records=excluded.records",
+                    (module, json.dumps(records, ensure_ascii=False)),
                 )
             finally:
                 self.active.reset(token)
+
+    def ensure_module(self, module, initial):
+        """运行期模块的幂等初始化：只在模块尚不存在时写入 initial。"""
+        with closing(self.connect()) as db, db:
+            if db.execute(
+                "SELECT 1 FROM modules WHERE name=?", (module,)
+            ).fetchone() is None:
+                db.execute(
+                    "INSERT INTO modules(name, records) VALUES(?, ?)",
+                    (module, json.dumps(initial, ensure_ascii=False)),
+                )
 
     @staticmethod
     def read(db, module):
@@ -72,6 +89,9 @@ class Store:
             for key, encoded in db.execute(
                 "SELECT name, records FROM modules ORDER BY name"
             ):
+                # 运行期台账（如年度总结更正）不属于 18 个业务模块，不进运营概览。
+                if key in RUNTIME_MODULES:
+                    continue
                 rows = json.loads(encoded)
                 modules.append(
                     dict(
